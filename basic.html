@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Vanilla JS Bird Game</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root {
+      --bg: linear-gradient(#87ceeb, #60a4ff);
+      --ground: #d18b3a;
+      --pipe: #1e8b3d;
+      --bird: #ffda44;
+      --ui: rgba(255,255,255,0.9);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    html,body { height:100%; margin:0; background:var(--bg); display:flex; align-items:center; justify-content:center; }
+    canvas { box-shadow:0 10px 30px rgba(0,0,0,0.25); border-radius:12px; background:transparent; touch-action: manipulation; }
+    .info {
+      position: fixed; top:16px; left:16px; color:white; font-weight:600; text-shadow:0 2px 6px rgba(0,0,0,0.5);
+    }
+    .hint {
+      position: fixed; bottom:18px; left:50%; transform:translateX(-50%); color:white; background:rgba(0,0,0,0.28);
+      padding:8px 12px; border-radius:999px; font-weight:600; backdrop-filter: blur(4px);
+    }
+  </style>
+</head>
+<body>
+  <div class="info">Flappy Bird — Space / Click to flap</div>
+  <canvas id="game" width="420" height="640" aria-label="Bird game"></canvas>
+  <div class="hint">Press Space or Tap to start</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // Game state
+  let running = false;
+  let gameOver = false;
+  let frame = 0;
+  let score = 0;
+  let best = parseInt(localStorage.getItem('bird_best') || '0', 10);
+
+  // Bird
+  const bird = {
+    x: 80,
+    y: H/2,
+    radius: 14,
+    vel: 0,
+    gravity: 0.55,
+    jumpForce: -9,
+    rotation: 0,
+    update() {
+      this.vel += this.gravity;
+      this.y += this.vel;
+      // rotation for drawing
+      this.rotation = Math.min(Math.max(this.vel / 12, -0.8), 1.0);
+    },
+    flap() {
+      this.vel = this.jumpForce;
+    },
+    draw() {
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.rotate(this.rotation);
+      // body
+      ctx.beginPath();
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bird') || '#ffda44';
+      ctx.arc(0, 0, this.radius, 0, Math.PI*2);
+      ctx.fill();
+      // eye
+      ctx.beginPath();
+      ctx.fillStyle = "#111";
+      ctx.arc(6, -4, 3, 0, Math.PI*2);
+      ctx.fill();
+      // wing (simple)
+      ctx.beginPath();
+      ctx.fillStyle = "#f1c40f";
+      ctx.ellipse(-2, 4, 8, 5, Math.PI/6, 0, Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+  };
+
+  // Pipes
+  const pipes = [];
+  const pipeWidth = 60;
+  const pipeGap = 150;
+  const pipeSpeed = 2.4;
+  const spawnInterval = 110; // frames
+
+  function spawnPipe() {
+    const margin = 60;
+    const available = H - margin*2 - pipeGap;
+    const topHeight = margin + Math.random() * available;
+    pipes.push({
+      x: W + 10,
+      top: topHeight,
+      bottom: topHeight + pipeGap,
+      passed: false
+    });
+  }
+
+  // Ground
+  const groundHeight = 90;
+
+  // Input
+  function startOrFlap() {
+    if (!running) {
+      startGame();
+      return;
+    }
+    if (gameOver) {
+      resetGame();
+      return;
+    }
+    bird.flap();
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      startOrFlap();
+    }
+  });
+  canvas.addEventListener('click', startOrFlap);
+  canvas.addEventListener('touchstart', (e) => { e.preventDefault(); startOrFlap(); }, {passive:false});
+
+  function startGame() {
+    running = true;
+    gameOver = false;
+    frame = 0;
+    score = 0;
+    pipes.length = 0;
+    bird.y = H/2;
+    bird.vel = 0;
+    spawnPipe(); // initial pipe
+    loop();
+  }
+
+  function resetGame() {
+    running = false;
+    gameOver = false;
+    bird.y = H/2;
+    bird.vel = 0;
+    pipes.length = 0;
+    score = 0;
+    frame = 0;
+    drawIntro();
+  }
+
+  function hitPipe(pipe) {
+    // Bird bounding box vs pipe rectangles (approximate circle as rect)
+    const bx = bird.x;
+    const by = bird.y;
+    const r = bird.radius - 2;
+    // top pipe rect
+    if (bx + r > pipe.x && bx - r < pipe.x + pipeWidth) {
+      if (by - r < pipe.top || by + r > pipe.bottom) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function loop() {
+    if (!running) return;
+    update();
+    draw();
+    if (!gameOver) {
+      requestAnimationFrame(loop);
+    } else {
+      drawGameOver();
+    }
+  }
+
+  function update() {
+    frame++;
+
+    // Spawn pipes
+    if (frame % spawnInterval === 0) spawnPipe();
+
+    // Update pipes
+    for (let i = pipes.length -1; i >= 0; i--) {
+      const p = pipes[i];
+      p.x -= pipeSpeed;
+
+      // scoring
+      if (!p.passed && p.x + pipeWidth < bird.x) {
+        p.passed = true;
+        score++;
+        if (score > best) {
+          best = score;
+          localStorage.setItem('bird_best', String(best));
+        }
+      }
+
+      // remove offscreen
+      if (p.x + pipeWidth < -20) pipes.splice(i,1);
+    }
+
+    bird.update();
+
+    // check collisions with pipes
+    for (const p of pipes) {
+      if (hitPipe(p)) {
+        gameOver = true;
+        running = false;
+      }
+    }
+
+    // ground and ceiling collisions
+    if (bird.y + bird.radius > H - groundHeight) {
+      bird.y = H - groundHeight - bird.radius;
+      gameOver = true;
+      running = false;
+    }
+    if (bird.y - bird.radius < 0) {
+      bird.y = bird.radius;
+      bird.vel = 0;
+    }
+  }
+
+  // Drawing
+  function drawBackground() {
+    // sky gradient already in body, but draw light clouds
+    ctx.clearRect(0,0,W,H);
+    // decorative clouds
+    ctx.fillStyle = "rgba(255,255,255,0.22)";
+    ctx.beginPath();
+    ctx.ellipse(120, 80, 60, 22, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(280, 60, 90, 30, 0, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  function drawPipes() {
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--pipe') || '#1e8b3d';
+    for (const p of pipes) {
+      // top pipe
+      ctx.fillRect(p.x, 0, pipeWidth, p.top);
+      // bottom pipe
+      ctx.fillRect(p.x, p.bottom, pipeWidth, H - groundHeight - p.bottom);
+      // pipe caps (rounded)
+      ctx.fillRect(p.x - 6, p.top - 12, pipeWidth + 12, 12);
+      ctx.fillRect(p.x - 6, p.bottom, pipeWidth + 12, 12);
+    }
+  }
+
+  function drawGround() {
+    // ground rectangle
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ground') || '#d18b3a';
+    ctx.fillRect(0, H - groundHeight, W, groundHeight);
+    // stripes
+    ctx.fillStyle = "rgba(0,0,0,0.07)";
+    for (let i=0;i<10;i++) {
+      ctx.fillRect((i*80 + (frame%80)), H - groundHeight, 40, 8);
+    }
+  }
+
+  function drawScore() {
+    ctx.fillStyle = "white";
+    ctx.font = "700 36px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(score, W/2, 90);
+    // best
+    ctx.font = "600 12px system-ui, sans-serif";
+    ctx.fillText("BEST: " + best, W/2, 110);
+  }
+
+  function draw() {
+    drawBackground();
+    drawPipes();
+    bird.draw();
+    drawGround();
+    drawScore();
+  }
+
+  function drawIntro() {
+    // static intro screen
+    ctx.clearRect(0,0,W,H);
+    drawBackground();
+    bird.draw();
+    drawGround();
+    ctx.fillStyle = "rgba(255,255,255,0.95)";
+    ctx.font = "700 28px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Click or Press Space to Start", W/2, H/2 + 140);
+    ctx.font = "600 16px system-ui, sans-serif";
+    ctx.fillText("Avoid pipes — get the highest score!", W/2, H/2 + 170);
+    // small score
+    ctx.font = "600 14px system-ui, sans-serif";
+    ctx.fillText("Best: " + best, W/2, H/2 + 200);
+  }
+
+  function drawGameOver() {
+    // dark overlay
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.fillRect(0,0,W,H - groundHeight);
+    // text
+    ctx.fillStyle = "white";
+    ctx.font = "800 36px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Game Over", W/2, H/2 - 10);
+    ctx.font = "700 20px system-ui, sans-serif";
+    ctx.fillText(`Score: ${score}   Best: ${best}`, W/2, H/2 + 30);
+    ctx.font = "600 14px system-ui, sans-serif";
+    ctx.fillText("Click / Tap to play again", W/2, H/2 + 70);
+  }
+
+  // Start with intro
+  resetGame();
+  drawIntro();
+
+})();
+</script>
+</body>
+</html>
